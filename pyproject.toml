@@ -1,0 +1,25 @@
+[project]
+name = "commercelake"
+version = "0.1.0"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "integration: needs the running Docker Compose stack (Kafka, Spark, Trino)",
+    "spark: needs local PySpark + Java (no Kafka/Iceberg)",
+]
+addopts = "-m 'not integration and not spark'"
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+extend-exclude = ["infra"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["B008", "UP007"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["domain", "generator", "quality", "spark", "benchmarks", "scripts", "tools", "tests"]

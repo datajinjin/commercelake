@@ -1,0 +1,4 @@
+# Installed into the apache/spark image (pyspark itself comes with the image).
+trino==0.330.0
+psycopg2-binary==2.9.9
+confluent-kafka==2.5.0

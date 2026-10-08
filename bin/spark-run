@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Submit a CommerceLake PySpark job in local mode with the pinned Maven dependencies.
+# Usage (inside the spark / spark-streaming containers): bash bin/spark-run <script.py> [args...]
+set -euo pipefail
+cd /opt/commercelake
+ICEBERG_VERSION="${ICEBERG_VERSION:-1.5.2}"
+SPARK_SCALA="3.5_2.12"
+PACKAGES="org.apache.iceberg:iceberg-spark-runtime-${SPARK_SCALA}:${ICEBERG_VERSION},org.apache.iceberg:iceberg-aws-bundle:${ICEBERG_VERSION},org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1,org.postgresql:postgresql:42.7.3"
+exec /opt/spark/bin/spark-submit \
+  --master "${SPARK_MASTER:-local[*]}" \
+  --driver-memory "${SPARK_DRIVER_MEMORY:-4g}" \
+  --packages "${PACKAGES}" \
+  --conf spark.jars.ivy=/opt/ivy \
+  --conf spark.ui.port="${SPARK_UI_PORT:-4040}" \
+  "$@"

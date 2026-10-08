@@ -1,0 +1,23 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "tasks.max": "1",
+  "plugin.name": "pgoutput",
+  "database.hostname": "${POSTGRES_HOST}",
+  "database.port": "${POSTGRES_PORT}",
+  "database.user": "${DEBEZIUM_DB_USER}",
+  "database.password": "${DEBEZIUM_DB_PASSWORD}",
+  "database.dbname": "${POSTGRES_DB}",
+  "topic.prefix": "commerce",
+  "table.include.list": "public.customers,public.products,public.orders,public.order_items,public.payments",
+  "publication.name": "commercelake_pub",
+  "publication.autocreate.mode": "disabled",
+  "slot.name": "commercelake_slot",
+  "snapshot.mode": "initial",
+  "decimal.handling.mode": "string",
+  "tombstones.on.delete": "true",
+  "heartbeat.interval.ms": "10000",
+  "topic.creation.default.replication.factor": "1",
+  "topic.creation.default.partitions": "${KAFKA_TOPIC_PARTITIONS}",
+  "topic.creation.default.cleanup.policy": "delete",
+  "topic.creation.default.retention.ms": "604800000"
+}
