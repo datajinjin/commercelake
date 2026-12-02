@@ -1,9 +1,9 @@
 # Benchmarks
 
-**No numbers are recorded in this repository yet.** Every section below says
-"Run benchmark to populate this section" until the scripts have been run on a real machine;
-results are written to `benchmarks/results/<name>.json` (git-ignored) together with the host
-environment. Copy numbers here only from those files.
+Numbers below come from one local run (2026-10-08~09) on a Windows laptop, Docker Desktop
+limit ~7.7 GiB, Spark `local[*]` (8 CPU), **`BENCH_EVENTS=20000`** — not the default 1M.
+Full context, environment and reproduction commands: [evidence.md](evidence.md).
+Raw output goes to `benchmarks/results/<name>.json` (git-ignored) and the end of the job log.
 
 ## Common method
 
@@ -21,12 +21,15 @@ Method: write the dataset as `BENCH_SMALL_APPENDS` (50) appends × `BENCH_FILES_
 files, measure file count / average file size / Trino latency, run `rewrite_data_files`
 (target 128 MB), measure again.
 
-Run benchmark to populate this section
+Result (20,000 rows, 5 Trino runs per side, 0 rewrite failures):
 
-| | data files | avg file size | Trino median | processed bytes |
+| | data files | total size | Trino median | min~max |
 |---|---|---|---|---|
-| before compaction | – | – | – | – |
-| after compaction | – | – | – | – |
+| before compaction | 2,000 | 4,886,770 B | 4,397.3 ms | 3,625.4~5,989.2 ms |
+| after compaction | 1 | 320,564 B | 320.7 ms | 298.7~383.5 ms |
+
+~13.7× faster by median. The size drop is mostly per-file Parquet metadata overhead.
+The "before" state is deliberately extreme (40 files per append × 50 appends).
 
 ## B. Partition strategy — `make bench-partitioning`
 
@@ -36,7 +39,11 @@ for one month (date + key filter), full-scan monthly aggregate.
 Hypotheses to test (not assumed): day partitioning helps date filters; bucketing helps point
 lookups but multiplies file count, which can hurt full scans at small scale.
 
-Run benchmark to populate this section
+Result: **not completed.** The same 20,000 rows were stored as 8 data files (361,023 B) in
+`part_none` and 180 files (745,172 B) in `part_day`. The `part_day_bucket` variant opens a
+Parquet writer per partition (`FanoutDataWriter`) and ran out of memory: Java heap OOM
+(`HeapBytesCompressor`) at 20,000 rows, a silent process exit at 5,000 rows. No query timings
+were collected. Needs a machine with more memory, or a sorted write (`write.distribution-mode=hash`).
 
 ## C. Data skew — `make bench-skew`
 
@@ -46,7 +53,17 @@ AQE skew join, manual salting (`BENCH_SALT_BUCKETS`). Reported: wall time and th
 max/median task-time ratio per variant from the Spark REST API (the same data as the Spark UI
 stage page on :4041). The script asserts all variants return identical results.
 
-Run benchmark to populate this section
+Result (20,000 rows, hot ratio 0.4 (observed 0.401), 16 salt buckets, one run per variant):
+
+| variant | wall time | worst stage max/median | notes |
+|---|---|---|---|
+| baseline | 4,165.6 ms | 4.6× (median 132 ms, max 606 ms, 64 tasks) | reference |
+| AQE skew join | 917.1 ms | 1.2× (median 88 ms, max 104 ms, 8 tasks) | ~4.5× faster |
+| salting | 2,310.6 ms | 4.1× (median 19 ms, max 78 ms, 64 tasks) | ~1.8× faster |
+
+`results_equal_across_variants: true`. Caveats: single run, small scale. AQE also coalesced
+partitions (8 tasks), so its ratio is not directly comparable to baseline; salting's tasks are so
+short (median 19 ms) that its ratio is mostly noise.
 
 ## D. Cross-topic arrival lag — `make lag`
 
@@ -54,4 +71,13 @@ Measured from Bronze: PAID order update vs its SUCCEEDED payment, as source-time
 ingestion lag. Output includes P50/P95/P99 and `recommended_grace_ms = max(60 s, 2 × P99)`,
 which the consistency job picks up automatically (unless `GRACE_WINDOW_MS` is set).
 
-Run benchmark to populate this section
+Result (720 PAID↔payment pairs):
+
+| | p50 | p95 | p99 | max |
+|---|---|---|---|---|
+| source lag | 0 | 10,716 ms | 18,033 ms | 20,164 ms |
+| arrival lag | 0 | 0 | 30,005 ms | 30,017 ms |
+
+Recommended grace 60,010 ms; the consistency job used it (`grace_source: measured:arrival_lag.json`).
+These values are produced by configuration, not system limits: arrival p99 ≈ `BRONZE_TRIGGER_SECONDS=30`,
+source max ≈ generator `PAYMENT_DELAY_MAX_SEC=20`.

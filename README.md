@@ -4,8 +4,13 @@ PostgreSQL WAL 기반 CDC → Kafka → Spark → Apache Iceberg(MinIO) → Trin
 이커머스 OLTP(주문/결제/고객/상품)의 변경 이벤트를 **순서·중복·지연·삭제·스키마 변경이 있는 현실적인 조건**에서
 정확하게 현재 상태로 복원하고, 서로 다른 토픽에서 오는 주문과 결제의 정합성을 eventual consistency로 판정하는 것이 목표다.
 
-> 상태 표기 — **Implemented**: 코드 + CI 테스트 존재 · **Runnable (local integration)**: 코드는 있으나 Docker 스택에서 직접 실행해야 검증됨 · **Future**: 미구현
-> 이 저장소의 벤치마크 수치, AWS 배포, 전체 스택 실행 결과는 **아직 없다**. (아래 각 섹션 참고)
+**핵심 결과** (로컬 Docker 12개 서비스 전체 스택 실행, 합성 데이터 — [실행 증거](docs/evidence.md))
+- **CDC 정확성**: 중복 100건 재발행·낮은 LSN 재투입 후에도 Silver 중복 0, 최신 상태 유지. 고정 Bronze 스냅샷 재처리 시 5개 테이블 모두 멱등(재적용 커밋 데이터 파일 0개).
+- **정합성 검증**: 주문↔결제 교차 토픽 정합성을 측정한 도착 지연 p99로 grace를 정해 판정, DQ 8/8 통과, OLTP↔Gold 일별 주문 수·매출 일치.
+- **측정 기반 최적화**: compaction으로 2,000 → 1개 파일, Trino 쿼리 중앙값 4,397ms → 321ms. skew 조인 baseline 4,166ms → AQE 917ms (2만 건, 단일 노드 상대 비교).
+
+> 상태 표기 — **Implemented**: 코드 + CI 테스트 존재 · **Runnable (local integration)**: 코드는 있으나 Docker 스택에서 직접 실행해야 검증됨 · **Verified (local run)**: 로컬 전체 스택에서 실행해 결과를 [docs/evidence.md](docs/evidence.md)에 기록함 · **Future**: 미구현
+> 전체 스택 실행 결과와 벤치마크 수치(2만 건 규모)는 [docs/evidence.md](docs/evidence.md), [docs/benchmarks.md](docs/benchmarks.md)에 있다. AWS에는 배포하지 않았다(14절).
 
 ---
 
@@ -85,16 +90,16 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
 
 | # | 시나리오 | 근거 | 상태 |
 |---|---|---|---|
-| 1 | duplicate CDC event | `tests/failure/test_duplicates.py`, `scripts/failure/inject_duplicates.py` | Implemented / Runnable |
-| 2 | out-of-order / stale LSN | `tests/failure/test_out_of_order.py`(모든 순열), `scripts/failure/inject_stale_event.py` | Implemented / Runnable |
+| 1 | duplicate CDC event | `tests/failure/test_duplicates.py`, `scripts/failure/inject_duplicates.py` | Implemented / Verified (local run) |
+| 2 | out-of-order / stale LSN | `tests/failure/test_out_of_order.py`(모든 순열), `scripts/failure/inject_stale_event.py` | Implemented / Verified (local run) |
 | 3 | DELETE | `tests/failure/test_deletes.py` | Implemented |
-| 4 | schema evolution | `tests/unit/test_schema_evolution.py`, `scripts/failure/schema_evolution.py` | Implemented / Runnable |
+| 4 | schema evolution | `tests/unit/test_schema_evolution.py`, `scripts/failure/schema_evolution.py` | Implemented / Verified (local run) |
 | 5 | backfill / replay | `tests/failure/test_replay.py`, `apply_cdc.py --full/--rebuild`, `backfill` DAG | Implemented / Runnable |
-| 6 | replay idempotency | `tests/failure/test_replay.py`, `scripts/failure/replay_idempotency.py`(Bronze snapshot 고정) | Implemented / Runnable |
+| 6 | replay idempotency | `tests/failure/test_replay.py`, `scripts/failure/replay_idempotency.py`(Bronze snapshot 고정) | Implemented / Verified (local run) |
 | 7 | orders/payments late arrival | `tests/failure/test_late_arrival.py` | Implemented |
 | 8 | payment permanent missing | `tests/failure/test_late_arrival.py`, `FAULT_MISSING_PAYMENT_PROB` | Implemented / Runnable |
 | 9 | Spark restart / checkpoint | `scripts/failure/checkpoint_restart.sh` + `scripts/verify_bronze_vs_kafka.py` | Runnable (local integration) |
-| 10 | small-file accumulation | `benchmarks/compaction/run.py`, `iceberg_maintenance` DAG | Runnable (local integration) |
+| 10 | small-file accumulation | `benchmarks/compaction/run.py`, `iceberg_maintenance` DAG | Verified (local run, compaction 벤치마크) |
 
 ## 6. Kafka Partitioning
 
@@ -299,13 +304,19 @@ make trino                        # SELECT * FROM gold.daily_sales ORDER BY orde
 
 ## 15. Known Limitations / Future Improvements
 
-**실제 실행 검증이 필요한 항목 (이 저장소 작성 환경에는 Docker가 없어 전체 스택을 실행하지 못함)**
+**로컬 전체 스택 실행으로 확인한 항목** ([docs/evidence.md](docs/evidence.md))
 
-- 이미지 태그 존재 여부·호환성: `minio/minio`, `minio/mc` 릴리스 태그, `quay.io/debezium/connect:2.7.3.Final`, `trinodb/trino:451`, `apache/spark:3.5.1-python3`의 pip 유무.
-- Spark(Iceberg 1.5.2 JdbcCatalog) ↔ Trino 451(JDBC catalog + native S3 설정) 상호 운용.
+- 이미지 호환성: `minio/minio`·`minio/mc`는 Docker Hub에서 삭제되어 MinIO 호환 `docker.io/pgsty/silo`로 교체. `quay.io/debezium/connect:2.7.3.Final`, `trinodb/trino:451`, `apache/spark:3.5.1-python3`(+ `pip` 업그레이드)는 동작 확인.
+- Spark(Iceberg 1.5.2 JdbcCatalog) ↔ Trino 451(JDBC catalog + native S3) 상호 운용: Spark가 쓴 Silver/Gold를 Trino에서 조회.
+- Airflow `silver_apply` DAG 2회 실행 성공(docker.sock 방식, 로컬 데모 전용 · root 권한 필요).
+
+**아직 검증하지 않은 항목**
+
 - `remove_orphan_files`(S3FileIO 경로)는 opt-in(`--orphans`)이며 미검증.
-- Airflow의 docker.sock 방식은 로컬 데모 전용(root 권한 필요).
-- Terraform은 로컬에서 validate하지 못했다(CI에서 수행).
+- 통제된 Spark checkpoint 재시작 시나리오(9번). 강제 종료 후 재기동에서 중복이 늘지 않은 사례는 있으나 통제된 실험은 아니다.
+- 파티셔닝 벤치마크는 로컬 메모리 한도(약 7.7GiB)에서 OOM으로 완주하지 못했다.
+- 벤치마크 기본 규모(100만 건 이상) 실행. 현재 수치는 2만 건.
+- Terraform은 로컬에서 validate하지 않았다(CI에서 fmt/validate만 수행, apply 없음).
 
 **설계상 한계 / Future**
 

@@ -8,7 +8,7 @@
 - Spark 단일 노드 local[*] (CPU 8), 드라이버 메모리 기본 4g
 - 합성 데이터(generator), 실제 운영 트래픽 아님
 
-## 2. 재현 중 수정한 항목 (README 반영 필요)
+## 2. 재현 중 수정한 항목 (README 반영 완료)
 | 문제 | 원인 | 조치 |
 |---|---|---|
 | `minio/minio`, `minio/mc` pull 거부 | Docker Hub에서 이미지 삭제, quay.io 익명 pull 거부 | `docker.io/pgsty/silo:RELEASE.2026-08-06T00-00-00Z`로 교체, `minio-init`은 `mc` 대신 `mcli` 사용 |
