@@ -22,4 +22,4 @@ select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["B008", "UP007"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["domain", "generator", "quality", "spark", "benchmarks", "scripts", "tools", "tests"]
+known-first-party = ["domain", "generator", "quality", "spark", "benchmarks", "scripts", "tools", "tests", "semantic"]

@@ -10,7 +10,7 @@ PostgreSQL WAL 기반 CDC → Kafka → Spark → Apache Iceberg(MinIO) → Trin
 - **측정 기반 최적화**: compaction으로 2,000 → 1개 파일, Trino 쿼리 중앙값 4,397ms → 321ms (2만 행을 50회 append × 40개 파일로 인위적으로 쪼갠 2,000개 소파일 기준, 단일 노드). skew 조인 baseline 4,166ms → AQE 917ms (2만 건, 단일 노드 상대 비교).
 
 > 상태 표기 — **Implemented**: 코드 + CI 테스트 존재 · **Runnable (local integration)**: 코드는 있으나 Docker 스택에서 직접 실행해야 검증됨 · **Verified (local run)**: 로컬 전체 스택에서 시나리오 전체를 실행해 결과를 [docs/evidence.md](docs/evidence.md)에 기록함 · **Partially verified (local run)**: 로컬 실행 기록이 시나리오의 일부만 덮음(괄호 안에 범위 표기) · **Future**: 미구현
-> 전체 스택 실행 결과와 벤치마크 수치(2만 건 규모)는 [docs/evidence.md](docs/evidence.md), [docs/benchmarks.md](docs/benchmarks.md)에 있다. AWS에는 배포하지 않았다(14절).
+> 전체 스택 실행 결과와 벤치마크 수치(2만 건 규모)는 [docs/evidence.md](docs/evidence.md), [docs/benchmarks.md](docs/benchmarks.md)에 있다. AWS에는 배포하지 않았다(15절).
 
 ---
 
@@ -196,7 +196,19 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
   매출 정의(`REVENUE_STATUSES`)는 Gold와 공유. 스트림이 흐르는 동안은 `--exclude-recent-days`로 정산된 날짜만 비교하고,
   정확한 일치 검증은 generator 정지 → Bronze 따라잡기 확인 → Silver/Gold 실행 후 수행한다.
 
-## 11. Benchmark Method
+## 11. Semantic Layer (지표 정의)
+
+Gold 테이블의 의미와 비즈니스 지표 계산식을 **사람과 LLM 에이전트가 같은 파일로 읽도록** 코드 옆에 고정했다.
+상세: [docs/semantic-layer.md](docs/semantic-layer.md)
+
+- `semantic/tables.yaml`: Gold 9개 테이블의 grain, 컬럼 설명, 매출 인정 상태
+- `semantic/metrics.yaml`: 지표 10개(총매출, 객단가, 카테고리 매출, 결제 성공률, 취소율 등)의 Trino SQL, 신뢰도(high/medium/low), 주의사항
+- `tests/unit/test_semantic_layer.py`: 문서가 코드와 어긋나면 CI가 실패한다. 컬럼 목록은 `build_gold.py`의 SELECT에서 직접 추출해 비교하고, 매출 정의는 `domain/lifecycle.py`와 대조하며, 지표 SQL이 읽기 전용이고 PII 컬럼을 쓰지 않는지 검사한다.
+
+정의를 정리하다 발견한 함정: 원천 시스템은 취소 주문을 나중에 DELETE하고 Gold는 삭제된 행을 제외하므로,
+**Gold의 취소 주문 수·취소율·환불 금액은 과소 추정**이다. 이 지표들은 `reliability: low`로 표시하고 이유를 함께 기록했다.
+
+## 12. Benchmark Method
 
 상세 및 결과 표: [docs/benchmarks.md](docs/benchmarks.md). 결과 파일: `benchmarks/results/*.json`.
 
@@ -245,11 +257,11 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
 
 규모는 `BENCH_EVENTS=100000 / 1000000 / 5000000 / 10000000`로 조절한다. 단일 노드 결과이므로 변형 간 **상대 비교**로만 해석한다.
 
-## 12. Test Strategy
+## 13. Test Strategy
 
 | 구분 | 위치 | 실행 | CI |
 |---|---|---|---|
-| Unit (CDC 파싱/적용, PII, 정합성, DQ, lag, partition invariant, schema evolution, generator, Gold SQL) | `tests/unit` | `make test` | ✅ `python` job |
+| Unit (CDC 파싱/적용, PII, 정합성, DQ, lag, partition invariant, schema evolution, generator, Gold SQL, semantic layer) | `tests/unit` | `make test` | ✅ `python` job |
 | Failure scenarios 1–8 (순수 로직) | `tests/failure` | `make test` | ✅ `python` job |
 | 설정 정합성 (compose ↔ .env.example ↔ connector ↔ schema.sql ↔ Trino catalog ↔ DAG) | `tests/unit/test_config_consistency.py` | `make test` | ✅ |
 | PySpark 변환 = 순수 로직 동치성 (Bronze 컬럼, event_id, latest-per-key, PII UDF) | `tests/spark` (`-m spark`) | `make test-spark` | ✅ `spark` job (Java 17) |
@@ -259,7 +271,7 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
 
 기본 `pytest`는 `-m 'not integration and not spark'`. CI에 `--exit-zero`나 `|| true`는 없다.
 
-## 13. Local Execution
+## 14. Local Execution
 
 요구사항: Docker Desktop (메모리 8GB 이상 권장), make, 최초 실행 시 인터넷(이미지 + Maven 패키지 다운로드).
 
@@ -286,7 +298,7 @@ make trino                        # SELECT * FROM gold.daily_sales ORDER BY orde
 장애 시나리오: `make inject-duplicates`, `make inject-stale`, `make schema-evolution`, `make replay-idempotency`, `make checkpoint-restart`.
 벤치마크: `make lag`, `make bench-compaction`, `make bench-partitioning`, `make bench-skew` (`BENCH_EVENTS` 조절).
 
-## 14. Production Mapping
+## 15. Production Mapping
 
 **AWS에는 아무것도 배포하지 않았다.** `infra/terraform/production-reference/`는 참조 구성이며 apply한 적이 없다 (CI는 fmt/validate만).
 
@@ -302,7 +314,7 @@ make trino                        # SELECT * FROM gold.daily_sales ORDER BY orde
 | Trino | Athena(Iceberg) 또는 Trino on EKS/EC2 | 문서만 |
 | 레이어 접근 통제 | IAM pipeline / analyst(Gold만) | `iam.tf` |
 
-## 15. Known Limitations / Future Improvements
+## 16. Known Limitations / Future Improvements
 
 **로컬 전체 스택 실행으로 확인한 항목** ([docs/evidence.md](docs/evidence.md))
 
