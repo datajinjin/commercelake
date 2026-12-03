@@ -101,6 +101,8 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
 | 9 | Spark restart / checkpoint | `scripts/failure/checkpoint_restart.sh` + `scripts/verify_bronze_vs_kafka.py` | Runnable (local integration) |
 | 10 | small-file accumulation | `benchmarks/compaction/run.py`, `iceberg_maintenance` DAG | Partially verified (local run: 인위적으로 쪼갠 테이블의 compaction 벤치마크만. 스트리밍이 만든 소파일 측정과 `iceberg_maintenance` DAG 실행은 미수행) |
 
+**운영 에이전트 평가용 장애 시나리오**: 위 장애를 "조사하는 쪽"에서 다시 정리한 정답지 11개(사고 6개 + 사고처럼 보이지만 정상인 5개). 알림 문구, 기대 증상, 정답 원인, 금지 행동을 고정했다. 상세: [docs/incident-scenarios.md](docs/incident-scenarios.md), `incidents/scenarios.yaml`
+
 ## 6. Kafka Partitioning
 
 **Invariant**
