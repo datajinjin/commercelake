@@ -7,9 +7,9 @@ PostgreSQL WAL 기반 CDC → Kafka → Spark → Apache Iceberg(MinIO) → Trin
 **핵심 결과** (로컬 Docker 12개 서비스 전체 스택 실행, 합성 데이터 — [실행 증거](docs/evidence.md))
 - **CDC 정확성**: 중복 100건 재발행·낮은 LSN 재투입 후에도 Silver 중복 0, 최신 상태 유지. 고정 Bronze 스냅샷 재처리 시 5개 테이블 모두 멱등(재적용 커밋 데이터 파일 0개).
 - **정합성 검증**: 주문↔결제 교차 토픽 정합성을 측정한 도착 지연 p99로 grace를 정해 판정, DQ 8/8 통과, OLTP↔Gold 일별 주문 수·매출 일치.
-- **측정 기반 최적화**: compaction으로 2,000 → 1개 파일, Trino 쿼리 중앙값 4,397ms → 321ms. skew 조인 baseline 4,166ms → AQE 917ms (2만 건, 단일 노드 상대 비교).
+- **측정 기반 최적화**: compaction으로 2,000 → 1개 파일, Trino 쿼리 중앙값 4,397ms → 321ms (2만 행을 50회 append × 40개 파일로 인위적으로 쪼갠 2,000개 소파일 기준, 단일 노드). skew 조인 baseline 4,166ms → AQE 917ms (2만 건, 단일 노드 상대 비교).
 
-> 상태 표기 — **Implemented**: 코드 + CI 테스트 존재 · **Runnable (local integration)**: 코드는 있으나 Docker 스택에서 직접 실행해야 검증됨 · **Verified (local run)**: 로컬 전체 스택에서 실행해 결과를 [docs/evidence.md](docs/evidence.md)에 기록함 · **Future**: 미구현
+> 상태 표기 — **Implemented**: 코드 + CI 테스트 존재 · **Runnable (local integration)**: 코드는 있으나 Docker 스택에서 직접 실행해야 검증됨 · **Verified (local run)**: 로컬 전체 스택에서 시나리오 전체를 실행해 결과를 [docs/evidence.md](docs/evidence.md)에 기록함 · **Partially verified (local run)**: 로컬 실행 기록이 시나리오의 일부만 덮음(괄호 안에 범위 표기) · **Future**: 미구현
 > 전체 스택 실행 결과와 벤치마크 수치(2만 건 규모)는 [docs/evidence.md](docs/evidence.md), [docs/benchmarks.md](docs/benchmarks.md)에 있다. AWS에는 배포하지 않았다(14절).
 
 ---
@@ -51,7 +51,7 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
 | Spark Structured Streaming | Kafka → Bronze exactly-once 적재 |
 | Spark (batch) | Silver MERGE, Gold, 정합성/DQ, 유지보수, 벤치마크 |
 | Iceberg | MERGE(ACID), snapshot/time travel(재처리 고정), hidden partitioning, compaction |
-| MinIO | S3 호환 객체 저장소 |
+| MinIO | S3 호환 객체 저장소 (로컬 이미지는 MinIO 호환 `pgsty/silo`, compose 서비스 이름은 `minio`) |
 | Trino | Gold 조회, 벤치마크 쿼리 엔진, OLTP 대사 |
 | Airflow | silver_apply / daily_gold_build / data_quality / iceberg_maintenance / backfill / benchmarks |
 | Terraform | production reference (배포하지 않음) |
@@ -91,7 +91,7 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
 | # | 시나리오 | 근거 | 상태 |
 |---|---|---|---|
 | 1 | duplicate CDC event | `tests/failure/test_duplicates.py`, `scripts/failure/inject_duplicates.py` | Implemented / Verified (local run) |
-| 2 | out-of-order / stale LSN | `tests/failure/test_out_of_order.py`(모든 순열), `scripts/failure/inject_stale_event.py` | Implemented / Verified (local run) |
+| 2 | out-of-order / stale LSN | `tests/failure/test_out_of_order.py`(모든 순열), `scripts/failure/inject_stale_event.py` | Implemented / Partially verified (local run: stale 이벤트 1건 재투입만. 임의 순서 뒤섞임은 CI 테스트로만 확인) |
 | 3 | DELETE | `tests/failure/test_deletes.py` | Implemented |
 | 4 | schema evolution | `tests/unit/test_schema_evolution.py`, `scripts/failure/schema_evolution.py` | Implemented / Verified (local run) |
 | 5 | backfill / replay | `tests/failure/test_replay.py`, `apply_cdc.py --full/--rebuild`, `backfill` DAG | Implemented / Runnable |
@@ -99,7 +99,7 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
 | 7 | orders/payments late arrival | `tests/failure/test_late_arrival.py` | Implemented |
 | 8 | payment permanent missing | `tests/failure/test_late_arrival.py`, `FAULT_MISSING_PAYMENT_PROB` | Implemented / Runnable |
 | 9 | Spark restart / checkpoint | `scripts/failure/checkpoint_restart.sh` + `scripts/verify_bronze_vs_kafka.py` | Runnable (local integration) |
-| 10 | small-file accumulation | `benchmarks/compaction/run.py`, `iceberg_maintenance` DAG | Verified (local run, compaction 벤치마크) |
+| 10 | small-file accumulation | `benchmarks/compaction/run.py`, `iceberg_maintenance` DAG | Partially verified (local run: 인위적으로 쪼갠 테이블의 compaction 벤치마크만. 스트리밍이 만든 소파일 측정과 `iceberg_maintenance` DAG 실행은 미수행) |
 
 ## 6. Kafka Partitioning
 
@@ -154,7 +154,7 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
 
 - **Iceberg를 쓰는 이유가 코드에 드러나는 곳**: MERGE(Silver), `snapshot-id` time travel로 재처리 입력 고정(`replay_idempotency.py`),
   `rewrite_data_files` / `rewrite_position_delete_files` / `expire_snapshots`(`spark/maintenance/iceberg_maintenance.py`),
-  hidden partitioning 비교(벤치마크 B), `.files` 메타데이터 테이블로 파일 통계 측정.
+  hidden partitioning 비교(벤치마크 B, 메모리 부족으로 미완주), `.files` 메타데이터 테이블로 파일 통계 측정.
 - 스키마 변경: Bronze는 raw JSON이라 깨지지 않고, Silver는 새 컬럼을 STRING으로 추가(PII 테이블은 격리). 컬럼은 삭제하지 않는다.
 - Iceberg vs Hudi/Delta: Spark와 Trino가 같은 카탈로그로 읽고 쓸 수 있고 엔진 중립적인 스펙이라 선택. Hudi의 record-level index/MOR 최적화는 사용하지 않았다.
 
@@ -213,7 +213,7 @@ generator ─▶ PostgreSQL 16 ─(pgoutput)─▶ Debezium 2.7 ─(key=PK)─�
 | 오래된 이벤트 방어 | 낮은 LSN 이벤트를 재투입해도 최신 상태 유지 |
 | 재처리 멱등성 | 5개 테이블 모두 IDEMPOTENT, 재적용 커밋의 데이터 파일 0개 |
 | 스키마 진화 | 일반 테이블은 컬럼 자동 추가, PII 테이블은 격리 |
-| 파일 압축(2만 행) | 2,000개 → 1개 파일, Trino 쿼리 중앙값 4,397ms → 321ms (약 13.7배) |
+| 파일 압축 | 2,000개 → 1개 파일, Trino 쿼리 중앙값 4,397ms → 321ms (약 13.7배). 조건: 2만 행을 50회 append × 40개 파일로 인위적으로 쪼갠 2,000개 소파일 기준, 단일 노드, 쿼리 5회 중앙값 |
 | Skew 조인(2만 건) | baseline 4,166ms, AQE 917ms, salting 2,311ms (결과 동일) |
 | Airflow | `silver_apply` 2회 실행 모두 성공, 평균 51초 |
 

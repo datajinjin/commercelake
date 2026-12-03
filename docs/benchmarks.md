@@ -28,8 +28,9 @@ Result (20,000 rows, 5 Trino runs per side, 0 rewrite failures):
 | before compaction | 2,000 | 4,886,770 B | 4,397.3 ms | 3,625.4~5,989.2 ms |
 | after compaction | 1 | 320,564 B | 320.7 ms | 298.7~383.5 ms |
 
-~13.7× faster by median. The size drop is mostly per-file Parquet metadata overhead.
-The "before" state is deliberately extreme (40 files per append × 50 appends).
+~13.7× faster by median, under these conditions: 20,000 rows deliberately split into 2,000 small
+files (50 appends × 40 files), single node. This is not a measurement of small files produced by
+the streaming ingest. The size drop is mostly per-file Parquet metadata overhead.
 
 ## B. Partition strategy — `make bench-partitioning`
 
@@ -43,7 +44,7 @@ Result: **not completed.** The same 20,000 rows were stored as 8 data files (361
 `part_none` and 180 files (745,172 B) in `part_day`. The `part_day_bucket` variant opens a
 Parquet writer per partition (`FanoutDataWriter`) and ran out of memory: Java heap OOM
 (`HeapBytesCompressor`) at 20,000 rows, a silent process exit at 5,000 rows. No query timings
-were collected. Needs a machine with more memory, or a sorted write (`write.distribution-mode=hash`).
+were collected.
 
 ## C. Data skew — `make bench-skew`
 
