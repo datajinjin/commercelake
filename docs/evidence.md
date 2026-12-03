@@ -8,7 +8,7 @@
 - Spark 단일 노드 local[*] (CPU 8), 드라이버 메모리 기본 4g
 - 합성 데이터(generator), 실제 운영 트래픽 아님
 
-## 2. 재현 중 수정한 항목 (README 반영 필요)
+## 2. 재현 중 수정한 항목 (README 반영 완료)
 | 문제 | 원인 | 조치 |
 |---|---|---|
 | `minio/minio`, `minio/mc` pull 거부 | Docker Hub에서 이미지 삭제, quay.io 익명 pull 거부 | `docker.io/pgsty/silo:RELEASE.2026-08-06T00-00-00Z`로 교체, `minio-init`은 `mc` 대신 `mcli` 사용 |
@@ -74,7 +74,7 @@ Gold 테이블 9개: customer_order_metrics, daily_sales, dim_customer, dim_date
 | 압축 전 | 2,000 | 4,886,770 B | 4,397.3ms | 3,625.4~5,989.2ms |
 | 압축 후 | 1 | 320,564 B | 320.7ms | 298.7~383.5ms |
 
-중앙값 기준 약 13.7배 빨라짐. 쿼리 5회 측정, 재작성 실패 0. 크기 감소는 파일마다 붙는 Parquet 메타데이터 제거 효과가 크다.
+중앙값 기준 약 13.7배 빨라짐(2만 행을 50회 append × 40개 파일로 인위적으로 쪼갠 2,000개 소파일 기준, 단일 노드). 쿼리 5회 측정, 재작성 실패 0. 스트리밍 적재가 실제로 만든 소파일을 측정한 값이 아니다. 크기 감소는 파일마다 붙는 Parquet 메타데이터 제거 효과가 크다.
 
 ### Skew (`benchmarks/skew/run.py`, 20,000건, 핫 키 비율 0.4(관측 0.401), salt 버킷 16)
 | 변형 | wall time | 최악 스테이지 편차 | 비고 |
